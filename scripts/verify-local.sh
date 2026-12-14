@@ -7,6 +7,7 @@
 #   ./scripts/verify-local.sh --pull           # `git pull` first
 #   ./scripts/verify-local.sh --install        # `npm install` first
 #   ./scripts/verify-local.sh --pull --install # both
+#   ./scripts/verify-local.sh --summarize-test-log <logfile> # format a saved vitest log
 #
 # Design rules (MASTER-DENTORA-ALL-IN-ONE.md §1):
 #   * it NEVER stops at the first failing gate — every gate runs
@@ -18,39 +19,46 @@ set -u
 
 PULL=0
 INSTALL=0
-for a in "$@"; do
-  case "$a" in
-    --pull)    PULL=1 ;;
-    --install) INSTALL=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-    *) echo "unknown flag: $a   (allowed: --pull --install)"; exit 2 ;;
+SUMMARIZE_LOG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --pull)    PULL=1; shift ;;
+    --install) INSTALL=1; shift ;;
+    --summarize-test-log)
+      [ $# -lt 2 ] && { echo "--summarize-test-log requires a file path"; exit 2; }
+      SUMMARIZE_LOG="$2"; shift 2 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    *) echo "unknown flag: $1   (allowed: --pull --install --summarize-test-log <file>)"; exit 2 ;;
   esac
 done
 
 LOG_DIR=".local-logs"
 LOG="$LOG_DIR/verify-local.log"
-mkdir -p "$LOG_DIR"
-: > "$LOG"
 TMP_OUT="$LOG_DIR/.gate.out"
 
-# --------------------------------------------------------------------------
-# identity
-# --------------------------------------------------------------------------
-DATE=$(date '+%Y-%m-%d %H:%M:%S %Z')
-NODE_V=$(node -v 2>/dev/null || echo "node MISSING")
-BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
-HEAD_S=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
-DIRTY=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
+if [ -z "$SUMMARIZE_LOG" ]; then
+  mkdir -p "$LOG_DIR"
+  : > "$LOG"
 
-{
-  echo "===== verify-local.sh ====="
-  echo "date        : $DATE"
-  echo "node        : $NODE_V"
-  echo "branch      : $BRANCH"
-  echo "HEAD        : $HEAD_S"
-  echo "dirty files : $DIRTY"
-  echo
-} | tee -a "$LOG"
+  # --------------------------------------------------------------------------
+  # identity
+  # --------------------------------------------------------------------------
+  DATE=$(date '+%Y-%m-%d %H:%M:%S %Z')
+  NODE_V=$(node -v 2>/dev/null || echo "node MISSING")
+  BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+  HEAD_S=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
+  DIRTY=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
+
+  {
+    echo "===== verify-local.sh ====="
+    echo "date        : $DATE"
+    echo "node        : $NODE_V"
+    echo "branch      : $BRANCH"
+    echo "HEAD        : $HEAD_S"
+    echo "dirty files : $DIRTY"
+    echo
+  } | tee -a "$LOG"
+fi
 
 if [ "$PULL" = 1 ]; then
   echo "===== git pull (--pull) =====" | tee -a "$LOG"
@@ -101,10 +109,80 @@ note_for () {
     build)
       n="$(grep -E 'Compiled successfully|Failed to compile|error during build|✓ Compiled' "$f" | tail -1)"
       [ -z "$n" ] && n="(no compile summary line)" ;;
+    *) n="" ;;
   esac
   [ -z "$n" ] && n="(no summary line)"
   echo "$n"
 }
+
+failing_tests_for () {
+  local f="$1"
+  strip_ansi <"$f" | awk '
+    function trim(s) {
+      sub(/^[[:space:]]+/, "", s)
+      sub(/[[:space:]]+$/, "", s)
+      return s
+    }
+    /^[[:space:]]*FAIL[[:space:]]+/ {
+      line = $0
+      sub(/^[[:space:]]*FAIL[[:space:]]+/, "", line)
+      file = line
+      sub(/[[:space:]]+(>|\[).*$/, "", file)
+      file = trim(file)
+      if (file != "") {
+        if (!(file in seen)) {
+          seen[file] = 1
+          total++
+          if (total <= 10) {
+            files[total] = file
+            cur_file = file
+            want_err = 1
+          } else {
+            want_err = 0
+          }
+        } else {
+          want_err = 0
+        }
+      }
+      next
+    }
+    want_err == 1 {
+      t = trim($0)
+      if (t == "" || t ~ /^⎯+$/ || t ~ /^Test Files[[:space:]]/ || t ~ /^Tests[[:space:]]/) next
+      if (t ~ /^FAIL[[:space:]]+/) { want_err = 0; next }
+      errs[cur_file] = t
+      want_err = 0
+    }
+    END {
+      lim = (total > 10) ? 10 : total
+      for (i = 1; i <= lim; i++) {
+        fn = files[i]
+        er = (fn in errs) ? errs[fn] : "(no error line)"
+        printf "  - %s :: %s\n", fn, er
+      }
+      if (total > 10) {
+        printf "  - ... (%d failing files total; showing first 10)\n", total
+      }
+    }
+  '
+}
+
+if [ -n "$SUMMARIZE_LOG" ]; then
+  if [ ! -f "$SUMMARIZE_LOG" ]; then
+    echo "missing vitest log: $SUMMARIZE_LOG" >&2
+    exit 2
+  fi
+  TEST_NOTE="$(note_for tests "$SUMMARIZE_LOG")"
+  FAIL_LINES="$(failing_tests_for "$SUMMARIZE_LOG")"
+  if [ -n "$FAIL_LINES" ] || strip_ansi <"$SUMMARIZE_LOG" | grep -qE 'Test Files.*[0-9]+ failed'; then
+    printf "%-20s %-7s %s\n" "tests" "FAIL" "$TEST_NOTE"
+    [ -n "$FAIL_LINES" ] && printf "%s\n" "$FAIL_LINES"
+    exit 1
+  else
+    printf "%-20s %-7s %s\n" "tests" "PASS" "$TEST_NOTE"
+    exit 0
+  fi
+fi
 
 run_gate () {
   local name="$1"; shift
@@ -119,6 +197,9 @@ run_gate () {
   GATE_NAMES+=("$name")
   GATE_RC+=("$rc")
   GATE_NOTE+=("$note")
+  if [ "$name" = "tests" ] && [ "$rc" != 0 ]; then
+    TESTS_FAIL_LINES="$(failing_tests_for "$TMP_OUT")"
+  fi
   echo ">>> exit=$rc   $note" | tee -a "$LOG"
   echo | tee -a "$LOG"
 }
@@ -162,6 +243,9 @@ SUMMARY="branch=$BRANCH HEAD=$HEAD_S"
   while [ $i -lt ${#GATE_NAMES[@]} ]; do
     if [ "${GATE_RC[$i]}" = 0 ]; then R="PASS"; else R="FAIL"; OVERALL=1; fi
     printf "%-20s %-7s %s\n" "${GATE_NAMES[$i]}" "$R" "${GATE_NOTE[$i]}"
+    if [ "${GATE_NAMES[$i]}" = "tests" ] && [ "${GATE_RC[$i]}" != 0 ] && [ -n "${TESTS_FAIL_LINES:-}" ]; then
+      printf "%s\n" "$TESTS_FAIL_LINES"
+    fi
     SUMMARY="$SUMMARY ${GATE_NAMES[$i]}=$R"
     i=$((i+1))
   done
