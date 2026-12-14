@@ -4,19 +4,24 @@
 # purpose so that `scripts/verify-ai.sh` can run `sha256sum -c` on any machine
 # and prove the weights are the ones that were validated.
 #
-# STATUS: PLACEHOLDER — this worktree contains NO model weights (they are
-# downloaded separately and are gitignored). Until the manifest is generated
-# from real files, `scripts/verify-ai.sh` reports  model_checksums=FAIL.
-# That is the honest result, not a bug in the script.
+# Data line format: <64 lowercase hex chars><TWO spaces><repo-relative path>
 #
-# GENERATE (from the repository root, after placing the weights):
-#     ./scripts/generate-model-manifest.sh
+# Derived from repo registries and cross-checked with MASTER-DENTORA-FOR-GEMINI.md §3:
+#   - liodon:          ai-compose.yml:124-128, ai/engines/liodon/app/model.py:67-68, ai/orchestrator/app/registry.py:25
+#   - meshsegnet-max:  ai-compose.yml:173-176, ai/engines/meshsegnet-max/app/model.py:78-79, ai/orchestrator/app/registry.py:31
+#   - meshsegnet-man:  ai-compose.yml:251-254, ai/engines/meshsegnet-man/app/model.py:78-79, ai/orchestrator/app/registry.py:32
+#   - implant-ai:      ai-compose.yml:220-223, ai/engines/implant-ai/app/model.py:97-98, ai/orchestrator/app/registry.py:75
+#   - orthodontic-ai: ai-compose.yml:286-291, ai/engines/orthodontic-ai/app/model.py:84-85, ai/orchestrator/app/registry.py:81
 #
-# VERIFY:
-#     ( cd ai-validation && sha256sum -c models.sha256 )
+# VERIFY (from repo root):
+#     sha256sum -c ai-validation/models.sha256
 #
-# RULES (MASTER-DENTORA-ALL-IN-ONE.md §4.8): digests are NEVER edited to make a
+# RULES (MASTER-DENTORA-FOR-GEMINI.md §2 / §4): digests are NEVER edited to make a
 # check pass. The engines refuse to start on a checksum mismatch by design; a
 # mismatch means the file changed, and that must be investigated, not silenced.
-#
-# (no entries yet — run scripts/generate-model-manifest.sh)
+
+4cee38b54203634d895ed30a8910f5d7c4cefe22b18f9116b5561d9dd6e83a71  ai-validation/liodon/model/best.onnx
+727cd3c52fc85c55271782b5d432d2cc8199ec2445cfb39570249e3ea99675d2  ai-validation/meshsegnet/model/MeshSegNet_Max_15_classes_72samples_lr1e-2_best.zip
+d74c87e0c1cbc47fcedcc6f8574c1ad484dd2e21a98cabfb3465a42a2760a0cf  ai-validation/meshsegnet/model/MeshSegNet_Man_15_classes_72samples_lr1e-2_best.zip
+e7cc137766f44c3dad86138a1b37622a25c496a32cca2e7dab1bec1bccf0ce98  ai-validation/yolov8-8024/model/8024.pt
+fb1a781ac1c83149b379cb15724e3b0fae06ba2d567978f35c61e9d06b46fdcc  ai-validation/cldetection2023/model/model_pretrained_on_train_and_val.pth

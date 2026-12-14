@@ -80,7 +80,7 @@ say
 # 3. model checksum manifest
 # ---------------------------------------------------------------------------
 say "----- 3. sha256sum -c ai-validation/models.sha256 -----"
-MANIFEST="ai-validation/models.sha256"
+MANIFEST="${VERIFY_AI_MANIFEST:-ai-validation/models.sha256}"
 if [ ! -f "$MANIFEST" ]; then
   say "MANIFEST MISSING: $MANIFEST"
   MAN_RC=1
@@ -114,21 +114,24 @@ else
     }' "$MANIFEST" > "$MAN_NORM"
   ENTRIES=$(grep -c '' "$MAN_NORM" | tr -d ' ')
   say "manifest data lines: $ENTRIES"
+  # A data line must be: <64 hex chars><two spaces><repo-relative path>.
+  # Optional --manifest <path> is supported for negative-control testing.
   if [ "$ENTRIES" = "0" ]; then
     say "MANIFEST HAS NO DATA LINES — comments only, so there is nothing to"
     say "verify. Expected when the model weights are absent from this machine."
-    say "A data line MUST be:  64 hex chars, TWO spaces, then the path:"
-    say "    fac62870b9f9ab47...(64 hex total)...  models/your-model.bin"
-    say "Generate one after placing the weights:"
-    say "    ( cd ai-validation && sha256sum models/*.bin > models.sha256 )"
+    say "A data line MUST be:  64 hex chars, TWO spaces, then the repo-relative path:"
+    say "    fac62870b9f9ab47...(64 hex total)...  ai-validation/liodon/model/best.onnx"
+    say "Generate from repo root after placing the weights:"
+    say "    ./scripts/generate-model-manifest.sh"
     say "See docs/USER-VERIFY.md, section 'models'."
     MAN_RC=1
   else
     MAN_OUT="$(mktemp)"
-    ( cd ai-validation && sha256sum -c "$MAN_NORM" 2>&1 ) | tee "$MAN_OUT" | tee -a "$LOG"
+    # Paths in ai-validation/models.sha256 are repo-relative (ai-validation/...).
+    sha256sum -c "$MAN_NORM" 2>&1 | tee "$MAN_OUT" | tee -a "$LOG"
     MAN_RC=${PIPESTATUS[0]}
     # Print the NAME of every failing model, not just a pass/fail bit.
-    FAILED_MODELS="$(grep -E ' FAILED( |$)' "$MAN_OUT" | sed 's/: FAILED.*//' | sort -u)"
+    FAILED_MODELS="$(grep -E ': FAILED$' "$MAN_OUT" | sed 's/: FAILED$//' | sort -u)"
     MISSING_MODELS="$(grep -E 'No such file or directory' "$MAN_OUT" \
       | sed -e 's/^sha256sum: //' -e 's/: No such file or directory.*//' | sort -u)"
     if [ -n "$FAILED_MODELS" ] || [ -n "$MISSING_MODELS" ]; then
