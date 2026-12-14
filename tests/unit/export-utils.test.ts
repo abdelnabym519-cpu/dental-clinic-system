@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+// Pre-load exceljs during collection so the first downloadExcel() test does not
+// pay Vite's 13-44s cold transform inside the 30s per-test timeout under full-suite load.
+import 'exceljs'
 import { downloadCSV, downloadExcel } from '@/lib/export-utils'
 
 // ---- DOM mocks ----
